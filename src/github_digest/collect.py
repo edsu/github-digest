@@ -49,7 +49,11 @@ def build_entries(stars: list[Star], start: datetime) -> list[RepoEntry]:
     first because they're the strongest signal, then the most recently starred.
     """
     by_repo: dict[str, RepoEntry] = {}
-    for s in dict.fromkeys(stars):
+    seen: set[tuple[str, str]] = set()
+    for s in stars:
+        if (s.login, s.repo.full_name) in seen:
+            continue
+        seen.add((s.login, s.repo.full_name))
         entry = by_repo.setdefault(s.repo.full_name, RepoEntry(s.repo, [], []))
         (entry.in_window if s.starred_at >= start else entry.earlier).append(s)
     entries = [e for e in by_repo.values() if e.in_window]

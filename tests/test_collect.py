@@ -101,3 +101,13 @@ def test_fit_readme_length():
     assert fit_readme_length([100, 100], 2000, budget=1000) == 2000
     assert fit_readme_length([3000, 3000, 10], 2000, budget=2010) == 1000
     assert fit_readme_length([5000] * 4, 2000, budget=0) == 0
+
+
+def test_same_person_same_moment_different_repos_kept():
+    # Star equality ignores the repo, so dedupe must key on the repo name too
+    when = NOW - timedelta(days=1)
+    stars = [Star("y", when, repo("o/a")), Star("y", when, repo("o/b"))]
+    assert sorted(e.repo.full_name for e in build_entries(stars, START)) == [
+        "o/a",
+        "o/b",
+    ]
