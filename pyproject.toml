@@ -1,0 +1,39 @@
+[project]
+name = "github-digest"
+version = "0.0.1"
+description = "Summarize what the people you follow on GitHub have starred, using an LLM"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx",
+    "litellm",
+    "markdown",
+    "python-dotenv",
+]
+
+[project.urls]
+Homepage = "https://github.com/edsu/github-digest"
+Repository = "https://github.com/edsu/github-digest"
+
+[project.scripts]
+github-digest = "github_digest.digest:main_sync"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/github_digest"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ty",
+    "ruff",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
