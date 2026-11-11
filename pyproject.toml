@@ -9,6 +9,7 @@ dependencies = [
     "httpx",
     "litellm",
     "markdown",
+    "openai",
     "python-dotenv",
 ]
 

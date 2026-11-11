@@ -1,1 +1,109 @@
 # github-digest
+
+Summarizes what the people you follow on GitHub have starred, using your choice
+of LLM. Instead of catching the odd "X starred Y" in your home feed, you get one
+readable page: the repos grouped by theme, what each one is, who starred it, and
+which ones several people found at once.
+
+A sibling of [rss-digest](https://github.com/edsu/rss-digest).
+
+## What you need
+
+- A GitHub login: either `gh auth login` or a `GITHUB_TOKEN` in the environment
+- An API key for an AI service (anything [LiteLLM](https://docs.litellm.ai/)
+  supports, or a local model)
+- [uv](https://docs.astral.sh/uv/)
+
+## Install
+
+```bash
+uv tool install git+https://github.com/edsu/github-digest
+```
+
+## Quick start
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+github-digest
+```
+
+The digest is written to `github-digest-YYYY-MM-DD.md` in the current
+directory. Pass `--html` for HTML.
+
+Secrets can also go in a `.env` file in the directory you run it from.
+Variables already set in the environment take precedence.
+
+## How the time window works
+
+By default each run covers every star made since the newest star the last run
+covered, so you can run it daily, weekly or whenever you like and nothing is
+skipped or repeated. The first run covers the last 3 days. The marker lives in
+`$XDG_STATE_HOME/github-digest/state.json` (default
+`~/.local/state/github-digest/state.json`) and only moves once a digest has been
+written.
+
+`--since 3d`, `--since 36h` or `--since 2026-11-08` covers a window of your
+choosing instead, and leaves the marker alone.
+
+## Co-stars
+
+A repo starred by two or more people you follow is a stronger signal than one
+person's star, so it always appears and the digest says who starred it. Stars
+from the last 30 days count towards this even if they fall before the window
+(`--costar-days N` to change it). The counting happens in code; the model only
+sees the repos in your window.
+
+## Interests
+
+`--interests FILE` points at a plain-text or Markdown file describing what you
+care about, e.g.:
+
+```markdown
+- web archiving, digital preservation, WARC tools
+- digital libraries, metadata, linked data
+- Python command-line tools, local-first software
+```
+
+With it, matching repos come first, with a note on why they're relevant, plus a
+short "Something different" section of surprises. Without it, every repo goes
+into a themed section. The output of `rss-digest-interests` works as-is, so one
+file can serve both tools.
+
+Whatever the model doesn't mention is listed under "Also starred", one line
+each, so no star is silently dropped.
+
+## History
+
+`--archive-dir DIR` sends your last few digests (`--history N`, default 3) along
+with the new stars, so a repo you've already read about isn't described again
+(the digest notes "now starred by B as well" instead). **Nothing is ever written
+to `--archive-dir`**: you file the digests you want to keep there yourself.
+
+## Options
+
+| Option | Default |
+|--------|---------|
+| `--model MODEL` | `anthropic/claude-sonnet-5` |
+| `--model-url URL` | the provider's endpoint |
+| `--prompt-file FILE` | built-in prompt |
+| `--print-prompt` | off (print the prompt and exit, no LLM call) |
+| `--since WHEN` | since the last run |
+| `--costar-days N` | `30` |
+| `--interests FILE` | none |
+| `--archive-dir DIR` | none |
+| `--history N` | `3` |
+| `--readme-length N` | `2000` characters of each README |
+| `--html` | off |
+| `--output PATH` | `./github-digest-YYYY-MM-DD.md` |
+| `--quiet` / `--verbose` / `--log-file FILE` | off |
+
+If a large window would make the prompt too big, README excerpts are shortened
+to fit and the tool says so.
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run ruff check && uv run ruff format --check src tests && uv run ty check
+```

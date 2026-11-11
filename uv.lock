@@ -544,6 +544,7 @@ dependencies = [
     { name = "httpx" },
     { name = "litellm" },
     { name = "markdown" },
+    { name = "openai" },
     { name = "python-dotenv" },
 ]
 
@@ -560,6 +561,7 @@ requires-dist = [
     { name = "httpx" },
     { name = "litellm" },
     { name = "markdown" },
+    { name = "openai" },
     { name = "python-dotenv" },
 ]
 
