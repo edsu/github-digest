@@ -42,7 +42,10 @@ def window_start(
     if since is not None:
         return since
     if marker is not None:
-        return marker
+        # The marker is the newest star already covered, and the window is
+        # inclusive; starting just after it keeps that star out. GitHub's
+        # timestamps are whole seconds, so nothing newer is lost.
+        return marker + timedelta(microseconds=1)
     return now - DEFAULT_FIRST_RUN
 
 

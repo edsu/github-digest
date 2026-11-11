@@ -28,7 +28,8 @@ github-digest
 ```
 
 The digest is written to `github-digest-YYYY-MM-DD.md` in the current
-directory. Pass `--html` for HTML.
+directory (`-2`, `-3`… if you run it more than once a day, so an earlier digest
+is never overwritten). Pass `--html` for HTML.
 
 Secrets can also go in a `.env` file in the directory you run it from.
 Variables already set in the environment take precedence.

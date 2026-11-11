@@ -39,7 +39,7 @@ def test_parse_since_rejects_future_and_garbage(bad):
 def test_window_start_precedence():
     since, marker = NOW - timedelta(days=1), NOW - timedelta(days=5)
     assert window_start(since, marker, NOW) == since
-    assert window_start(None, marker, NOW) == marker
+    assert window_start(None, marker, NOW) == marker + timedelta(microseconds=1)
     assert window_start(None, None, NOW) == NOW - timedelta(days=3)
 
 

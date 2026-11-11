@@ -81,6 +81,34 @@ def _repo(data: dict) -> Repo:
     )
 
 
+def _rate_limit_wait(r: httpx.Response, attempt: int) -> float | None:
+    """Seconds to wait if `r` is a rate-limit response, else None.
+
+    Secondary rate limits are a 403 that may carry neither header; GitHub's
+    advice then is to wait at least a minute, longer on each retry.
+    """
+    limited = r.status_code == 429 or (
+        r.status_code == 403
+        and (
+            r.headers.get("x-ratelimit-remaining") == "0"
+            or "retry-after" in r.headers
+            or "rate limit" in r.text.lower()
+        )
+    )
+    if not limited:
+        return None
+    try:
+        return float(r.headers["retry-after"])
+    except (KeyError, ValueError):
+        pass
+    if (
+        r.headers.get("x-ratelimit-remaining") == "0"
+        and "x-ratelimit-reset" in r.headers
+    ):
+        return max(int(r.headers["x-ratelimit-reset"]) - time.time(), 0)
+    return 60.0 * 2 ** (attempt - 1)
+
+
 class GitHubClient:
     def __init__(
         self,
@@ -110,27 +138,34 @@ class GitHubClient:
         params: dict | None = None,
         accept: str = "application/vnd.github+json",
     ) -> httpx.Response:
+        """GET with retries for rate limits, server errors and network errors.
+
+        A server error that persists is returned for the caller to judge; a
+        network error that persists is raised.
+        """
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            async with self._limit:
-                r = await self._client.get(
-                    url, params=params, headers={"Accept": accept}
-                )
+            try:
+                async with self._limit:
+                    r = await self._client.get(
+                        url, params=params, headers={"Accept": accept}
+                    )
+            except httpx.TransportError as e:
+                if attempt == MAX_ATTEMPTS:
+                    raise
+                logger.warning("%s on %s, retrying", type(e).__name__, url)
+                await self._sleep(2**attempt)
+                continue
             if r.status_code == 401:
                 raise TokenError("GitHub rejected the token")
-            limited = r.status_code == 429 or (
-                r.status_code == 403
-                and (
-                    r.headers.get("x-ratelimit-remaining") == "0"
-                    or "retry-after" in r.headers
-                )
-            )
-            if not limited:
+            if r.status_code >= 500:
+                if attempt == MAX_ATTEMPTS:
+                    return r
+                logger.warning("%s on %s, retrying", r.status_code, url)
+                await self._sleep(2**attempt)
+                continue
+            wait = _rate_limit_wait(r, attempt)
+            if wait is None:
                 return r
-            if "retry-after" in r.headers:
-                wait = float(r.headers["retry-after"])
-            else:
-                reset = int(r.headers.get("x-ratelimit-reset", time.time()))
-                wait = max(reset - time.time(), 0)
             if wait > MAX_WAIT or attempt == MAX_ATTEMPTS:
                 resets = datetime.fromtimestamp(time.time() + wait).strftime("%H:%M")
                 raise RateLimitError(f"GitHub rate limit reached; resets at {resets}")
@@ -181,10 +216,19 @@ class GitHubClient:
         return stars
 
     async def readme(self, full_name: str) -> str:
-        r = await self._get(
-            f"/repos/{full_name}/readme", accept="application/vnd.github.raw"
-        )
-        if r.status_code == 404:
+        """The README as text, or "" if there's none or it can't be fetched.
+
+        One missing README shouldn't cost the whole digest.
+        """
+        try:
+            r = await self._get(
+                f"/repos/{full_name}/readme", accept="application/vnd.github.raw"
+            )
+        except httpx.TransportError as e:
+            logger.warning("no README for %s: %s", full_name, e)
             return ""
-        r.raise_for_status()
+        if r.status_code != 200:
+            if r.status_code != 404:
+                logger.warning("no README for %s: HTTP %s", full_name, r.status_code)
+            return ""
         return r.text

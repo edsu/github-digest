@@ -99,7 +99,8 @@ def _entry_lines(entry: RepoEntry, readme_length: int, viewer: str) -> list[str]
         lines.append("your own repo")
     readme = clean_readme(r.readme)[:readme_length]
     if readme:
-        lines += ["readme:", readme]
+        # Tagged, so the README's own ## headings can't pass for the next entry
+        lines += ["<readme>", readme, "</readme>"]
     return lines
 
 

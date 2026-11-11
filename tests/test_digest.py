@@ -284,4 +284,44 @@ async def test_run_shortens_readmes_to_fit(tmp_path, client, canned, monkeypatch
     monkeypatch.setattr(digest_mod, "PROMPT_BUDGET", 6)  # two READMEs, 3 chars each
     await run(args_for(tmp_path), client, NOW, tmp_path / "state.json")
     _, user_prompt = canned[0]
-    assert "readme:\n# R\n" in user_prompt
+    assert "<readme>\n# R\n</readme>" in user_prompt
+
+
+def test_unmentioned_needs_whole_name():
+    entries = build_entries(
+        [
+            Star("a", NOW, repo("simonw/llm")),
+            Star("a", NOW, repo("simonw/llm-anthropic")),
+        ],
+        NOW - timedelta(days=1),
+    )
+    text = "Try [simonw/llm-anthropic](https://github.com/simonw/llm-anthropic)."
+    assert [e.repo.full_name for e in unmentioned(text, entries)] == ["simonw/llm"]
+
+
+def test_complete_rejects_unexpected_response(monkeypatch):
+    monkeypatch.setattr(digest_mod.litellm, "completion", lambda **kw: object())
+    with pytest.raises(TypeError):
+        digest_mod.complete("m", "s", "u")
+
+
+async def test_second_run_with_nothing_new_writes_nothing(tmp_path, client, canned):
+    state = tmp_path / "state.json"
+    write_marker(state, NOW - timedelta(days=1))
+    await run(args_for(tmp_path), client, NOW, state)
+    (tmp_path / "out.md").unlink()
+    later = NOW + timedelta(hours=1)
+    await run(args_for(tmp_path), client, later, state)
+    assert not (tmp_path / "out.md").exists()
+    assert len(canned) == 1
+
+
+async def test_default_output_is_not_overwritten(tmp_path, client, canned, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    args = build_parser().parse_args(["--quiet"])
+    date = NOW.astimezone().strftime("%Y-%m-%d")
+    first = tmp_path / f"github-digest-{date}.md"
+    first.write_text("morning")
+    await run(args, client, NOW, tmp_path / "state.json")
+    assert first.read_text() == "morning"
+    assert (tmp_path / f"github-digest-{date}-2.md").exists()

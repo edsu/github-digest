@@ -76,10 +76,11 @@ def test_build_prompt_entry_block():
         "also starred earlier by: carol (2026-10-20)",
         "co-starred: yes",
         "your own repo",
-        "readme:",
+        "<readme>",
         "# Fonts",  # badge line cleaned away, then cut to 12 characters
         "",
         "Lot",
+        "</readme>",
     ]
 
 
@@ -115,3 +116,10 @@ def test_star_counts_line_sorted():
         "2 repos starred by people you follow between 2026-11-08 and 2026-11-11" in out
     )
     assert "Stars per person: y 2, x 1" in out
+
+
+def test_readme_is_fenced_from_entry_headings():
+    r = repo("o/x", readme="# X\n\n## Usage\n\nRun it.")
+    entries = build_entries([star("a", r, NOW)], START)
+    out = build_prompt(entries, START, NOW, 1000, "me", [])
+    assert "<readme>\n# X\n\n## Usage\n\nRun it.\n</readme>" in out

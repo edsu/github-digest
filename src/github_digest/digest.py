@@ -11,10 +11,12 @@ filled from a .env file in the current directory.
 import argparse
 import asyncio
 import logging
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import litellm
 import openai
 from dotenv import load_dotenv
@@ -66,7 +68,7 @@ def complete(
     )
     # Not streaming, so always a ModelResponse; this narrows the declared union
     if not isinstance(response, litellm.ModelResponse):
-        raise RuntimeError(f"unexpected response type: {type(response).__name__}")
+        raise TypeError(f"unexpected response type: {type(response).__name__}")
     choice = response.choices[0]
     content = choice.message.content
     # Reasoning models can spend their whole output limit thinking and return
@@ -82,12 +84,20 @@ def complete(
 
 
 def unmentioned(digest: str, entries: list[RepoEntry]) -> list[RepoEntry]:
-    text = digest.lower()
-    return [
-        e
-        for e in entries
-        if e.repo.full_name.lower() not in text and e.repo.url.lower() not in text
-    ]
+    """Entries the digest never names, as a whole owner/name (or in its URL).
+
+    Whole-name matching, so a mention of simonw/llm-anthropic doesn't count as
+    one of simonw/llm.
+    """
+
+    def named(e: RepoEntry) -> bool:
+        name = re.escape(e.repo.full_name)
+        return (
+            re.search(rf"(?<![\w.-]){name}(?![\w-]|\.\w)", digest, re.IGNORECASE)
+            is not None
+        )
+
+    return [e for e in entries if not named(e)]
 
 
 def also_starred(entries: list[RepoEntry]) -> str:
@@ -144,6 +154,20 @@ def to_html(md_text: str, title: str) -> str:
 {body}
 </body>
 </html>"""
+
+
+def _free_path(stem: str, ext: str) -> Path:
+    """The default output name, numbered if taken.
+
+    The marker has already moved past an earlier run's stars, so overwriting
+    its digest would lose them for good. An explicit --output is overwritten.
+    """
+    path = Path(f"{stem}.{ext}")
+    n = 2
+    while path.exists():
+        path = Path(f"{stem}-{n}.{ext}")
+        n += 1
+    return path
 
 
 def _since(value: str) -> datetime:
@@ -298,9 +322,14 @@ async def run(
     log(f"Summarizing {len(entries)} repos with {args.model}...")
     try:
         digest = complete(args.model, system_prompt, user_prompt, args.model_url)
-    # litellm raises openai's exception classes; BudgetExceededError is its own,
-    # and RuntimeError is complete() finding no text.
-    except (openai.OpenAIError, litellm.BudgetExceededError, RuntimeError) as e:
+    # litellm raises openai's exception classes; BudgetExceededError is its own.
+    # RuntimeError and TypeError are complete() rejecting what came back.
+    except (
+        openai.OpenAIError,
+        litellm.BudgetExceededError,
+        RuntimeError,
+        TypeError,
+    ) as e:
         msg = str(e).lower()
         if any(
             w in msg for w in ("credit", "billing", "quota", "insufficient", "payment")
@@ -323,7 +352,7 @@ async def run(
     md_text = "\n\n".join(parts) + "\n"
 
     ext = "html" if args.html else "md"
-    output = args.output or Path(f"github-digest-{date}.{ext}")
+    output = args.output or _free_path(f"github-digest-{date}", ext)
     output.write_text(to_html(md_text, title) if args.html else md_text)
     log(f"Written to {output}")
 
@@ -359,6 +388,9 @@ def main_sync() -> None:
         asyncio.run(go(get_token()))
     except (TokenError, RateLimitError) as e:
         print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)
+    except httpx.HTTPError as e:
+        print(f"error: GitHub request failed, try again later: {e}", file=sys.stderr)
         sys.exit(1)
 
 

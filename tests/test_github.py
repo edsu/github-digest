@@ -185,3 +185,73 @@ def test_get_token_no_gh(monkeypatch):
     monkeypatch.setattr(subprocess, "run", missing)
     with pytest.raises(TokenError, match="GITHUB_TOKEN"):
         get_token()
+
+
+async def test_retries_server_errors():
+    responses = [
+        httpx.Response(502),
+        httpx.Response(200, json={"login": "me"}),
+    ]
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    client, _ = make_client(lambda req: responses.pop(0), sleep=fake_sleep)
+    assert await client.viewer() == "me"
+    assert len(slept) == 1
+
+
+async def test_retries_network_errors():
+    calls = []
+
+    def route(req):
+        calls.append(req)
+        if len(calls) == 1:
+            raise httpx.ConnectError("boom", request=req)
+        return httpx.Response(200, json={"login": "me"})
+
+    async def fake_sleep(s):
+        pass
+
+    client, _ = make_client(route, sleep=fake_sleep)
+    assert await client.viewer() == "me"
+
+
+async def test_readme_failure_degrades_to_empty():
+    async def fake_sleep(s):
+        pass
+
+    client, _ = make_client(lambda req: httpx.Response(500), sleep=fake_sleep)
+    assert await client.readme("o/r") == ""
+
+
+async def test_secondary_rate_limit_without_headers():
+    responses = [
+        httpx.Response(
+            403,
+            headers={"x-ratelimit-remaining": "4000"},
+            json={"message": "You have exceeded a secondary rate limit."},
+        ),
+        httpx.Response(200, json={"login": "me"}),
+    ]
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    client, _ = make_client(lambda req: responses.pop(0), sleep=fake_sleep)
+    assert await client.viewer() == "me"
+    assert slept == [60.0]
+
+
+async def test_bare_429_backs_off_then_gives_up():
+    slept = []
+
+    async def fake_sleep(s):
+        slept.append(s)
+
+    client, _ = make_client(lambda req: httpx.Response(429), sleep=fake_sleep)
+    with pytest.raises(RateLimitError):
+        await client.viewer()
+    assert slept == [60.0]
