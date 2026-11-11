@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.superpowers/
+.env
+dist/
+github-digest-*.md
+github-digest-*.html
