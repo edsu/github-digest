@@ -36,8 +36,8 @@ Variables already set in the environment take precedence.
 
 ## How the time window works
 
-By default each run covers every star made since the newest star the last run
-covered, so you can run it daily, weekly or whenever you like and nothing is
+By default each run covers every star and new repo since the newest one the
+last run covered, so you can run it daily, weekly or whenever you like and nothing is
 skipped or repeated. The first run covers the last 3 days. The marker lives in
 `$XDG_STATE_HOME/github-digest/state.json` (default
 `~/.local/state/github-digest/state.json`) and only moves once a digest has been
@@ -72,6 +72,13 @@ file can serve both tools.
 
 Whatever the model doesn't mention is listed under "Also starred", one line
 each, so no star is silently dropped.
+
+## New repos
+
+The digest ends with a list of every public repo the people you follow created
+in the window, forks and all, one line each. It's written in code, not by the
+model, so nothing is left out. A run with new repos but no new stars still
+writes a digest, without calling the model.
 
 ## History
 

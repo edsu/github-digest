@@ -6,10 +6,10 @@ from github_digest.collect import (
     build_entries,
     clean_readme,
     fit_readme_length,
-    newest_star,
+    newest_seen,
     star_counts,
 )
-from github_digest.github import Repo, Star
+from github_digest.github import NewRepo, Repo, Star
 
 NOW = datetime(2026, 11, 11, 12, tzinfo=UTC)
 START = NOW - timedelta(days=3)
@@ -67,7 +67,7 @@ def test_order_costarred_then_newest():
     assert names == ["o/shared", "o/new", "o/old"]
 
 
-def test_star_counts_and_newest_star():
+def test_star_counts():
     stars = [
         star("alice", "o/x", 1),
         star("alice", "o/y", 2),
@@ -76,7 +76,14 @@ def test_star_counts_and_newest_star():
     ]
     entries = build_entries(stars, START)
     assert star_counts(entries) == {"alice": 2, "bob": 1}
-    assert newest_star(entries) == NOW - timedelta(days=0.5)
+
+
+def test_newest_seen_across_stars_and_new_repos():
+    entries = build_entries([star("alice", "o/x", 1), star("bob", "o/y", 2)], START)
+    created = [NewRepo(NOW - timedelta(hours=1), repo("alice/new"))]
+    assert newest_seen(entries, []) == NOW - timedelta(days=1)
+    assert newest_seen(entries, created) == NOW - timedelta(hours=1)
+    assert newest_seen([], created) == NOW - timedelta(hours=1)
 
 
 def test_starrers_in_window_first_in_order():

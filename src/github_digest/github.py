@@ -48,6 +48,14 @@ class Star:
     repo: Repo = field(compare=False)
 
 
+@dataclass
+class NewRepo:
+    created_at: datetime
+    repo: Repo
+    fork: bool = False
+    parent: Repo | None = None
+
+
 def get_token() -> str:
     """GITHUB_TOKEN if set, otherwise whatever `gh` is logged in as."""
     token = os.environ.get("GITHUB_TOKEN")
@@ -214,6 +222,49 @@ class GitHubClient:
             url = r.links.get("next", {}).get("url")
             params = None
         return stars
+
+    async def created_since(self, login: str, since: datetime) -> list[NewRepo]:
+        """Public repos `login` owns that were created at or after `since`, newest first.
+
+        Paging stops as in starred_since. Forks get their parent looked up.
+        """
+        created: list[NewRepo] = []
+        url: str | None = f"/users/{login}/repos"
+        params: dict | None = {"sort": "created", "direction": "desc", "per_page": 100}
+        while url:
+            r = await self._get(url, params)
+            if r.status_code == 404:
+                return []
+            r.raise_for_status()
+            items = r.json()
+            for item in items:
+                when = datetime.fromisoformat(item["created_at"])
+                if when >= since:
+                    created.append(NewRepo(when, _repo(item), bool(item.get("fork"))))
+            if not items or datetime.fromisoformat(items[-1]["created_at"]) < since:
+                break
+            url = r.links.get("next", {}).get("url")
+            params = None
+        forks = [c for c in created if c.fork]
+        parents = await asyncio.gather(*(self._parent(c.repo.full_name) for c in forks))
+        for c, parent in zip(forks, parents, strict=True):
+            c.parent = parent
+        return created
+
+    async def _parent(self, full_name: str) -> Repo | None:
+        """The repo a fork was forked from, or None if it can't be fetched.
+
+        As with READMEs, one failed lookup shouldn't cost the whole digest.
+        """
+        try:
+            r = await self._get(f"/repos/{full_name}")
+        except httpx.TransportError as e:
+            logger.warning("no parent for %s: %s", full_name, e)
+            return None
+        if r.status_code != 200 or "parent" not in r.json():
+            logger.warning("no parent for %s: HTTP %s", full_name, r.status_code)
+            return None
+        return _repo(r.json()["parent"])
 
     async def readme(self, full_name: str) -> str:
         """The README as text, or "" if there's none or it can't be fetched.

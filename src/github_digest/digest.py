@@ -13,6 +13,7 @@ import asyncio
 import logging
 import re
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,10 +29,11 @@ from github_digest.collect import (
     build_entries,
     clean_readme,
     fit_readme_length,
-    newest_star,
+    newest_seen,
 )
 from github_digest.github import (
     GitHubClient,
+    NewRepo,
     RateLimitError,
     TokenError,
     get_token,
@@ -117,22 +119,52 @@ def also_starred(entries: list[RepoEntry]) -> str:
     return "\n".join(lines)
 
 
+def new_repos(created: list[NewRepo]) -> str:
+    """One line per repo the people you follow created, grouped by owner.
+
+    Written by code, never the model, so every one is listed.
+    """
+    if not created:
+        return ""
+    lines = ["### New repos", ""]
+    for c in sorted(created, key=lambda c: (c.repo.owner.lower(), c.created_at)):
+        r = c.repo
+        line = f"- [{r.full_name}]({r.url})"
+        if c.parent:
+            line += f" (fork of [{c.parent.full_name}]({c.parent.url}))"
+        elif c.fork:
+            line += " (fork)"
+        about = r.description
+        if len(about) > DESCRIPTION_LENGTH:
+            about = about[:DESCRIPTION_LENGTH] + "…"
+        if about:
+            line += f" — {about}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
-def header(start: datetime, end: datetime, entries: list[RepoEntry]) -> str:
+def header(
+    start: datetime,
+    end: datetime,
+    entries: list[RepoEntry],
+    created: list[NewRepo] | None = None,
+) -> str:
     s, e = start.astimezone(), end.astimezone()
     stars = sum(len(x.in_window) for x in entries)
     people = len({st.login for x in entries for st in x.in_window})
-    stats = " · ".join(
-        [
-            f"{s:%b} {s.day} → {e:%b} {e.day}",
-            _plural(stars, "star", "stars"),
-            _plural(len(entries), "repo", "repos"),
-            _plural(people, "person", "people"),
-        ]
-    )
+    parts = [
+        f"{s:%b} {s.day} → {e:%b} {e.day}",
+        _plural(stars, "star", "stars"),
+        _plural(len(entries), "repo", "repos"),
+        _plural(people, "person", "people"),
+    ]
+    if created:
+        parts.append(_plural(len(created), "new repo", "new repos"))
+    stats = " · ".join(parts)
     return f"# GitHub Digest — {e:%Y-%m-%d}\n\n*{stats}*"
 
 
@@ -260,27 +292,15 @@ def validate(args: argparse.Namespace) -> str | None:
     return None
 
 
-async def run(
-    args: argparse.Namespace, client: GitHubClient, now: datetime, state_file: Path
-) -> None:
-    def log(msg: str) -> None:
-        if not args.quiet:
-            print(msg, file=sys.stderr)
-
-    start = window_start(args.since, read_marker(state_file), now)
-    lookback = lookback_start(start, now, args.costar_days)
-
-    viewer = await client.viewer()
-    logins = await client.following()
-    log(
-        f"Fetching stars from {len(logins)} people since {start.astimezone():%Y-%m-%d %H:%M}..."
-    )
-    results = await asyncio.gather(*(client.starred_since(u, lookback) for u in logins))
-    entries = build_entries([s for r in results for s in r], start)
-    if not entries:
-        log(f"No new stars since {start.astimezone():%Y-%m-%d %H:%M}.")
-        return
-
+async def summarize(
+    args: argparse.Namespace,
+    client: GitHubClient,
+    entries: list[RepoEntry],
+    start: datetime,
+    now: datetime,
+    log: Callable[[str], None],
+) -> str | None:
+    """The model's themed digest of `entries`, or None if --print-prompt printed it."""
     readmes = await asyncio.gather(*(client.readme(e.repo.full_name) for e in entries))
     for entry, text in zip(entries, readmes, strict=True):
         entry.repo.readme = text
@@ -300,11 +320,13 @@ async def run(
         for login, n in sorted(counts.items(), key=lambda kv: -kv[1]):
             print(f"{n:4}  {login}", file=sys.stderr)
 
-    date = now.astimezone().strftime("%Y-%m-%d")
+    viewer = await client.viewer()
     history = []
     if args.archive_dir:
         count = DEFAULT_HISTORY if args.history is None else args.history
-        history = load_history(args.archive_dir, count, date)
+        history = load_history(
+            args.archive_dir, count, now.astimezone().strftime("%Y-%m-%d")
+        )
         log(f"Including {len(history)} previous digest(s) from {args.archive_dir}")
 
     interests = args.interests.read_text() if args.interests else None
@@ -317,11 +339,11 @@ async def run(
         print(system_prompt)
         print("\n=== USER PROMPT ===")
         print(user_prompt)
-        return
+        return None
 
     log(f"Summarizing {len(entries)} repos with {args.model}...")
     try:
-        digest = complete(args.model, system_prompt, user_prompt, args.model_url)
+        return complete(args.model, system_prompt, user_prompt, args.model_url)
     # litellm raises openai's exception classes; BudgetExceededError is its own.
     # RuntimeError and TypeError are complete() rejecting what came back.
     except (
@@ -343,12 +365,54 @@ async def run(
             print(f"error: LLM call failed: {e}", file=sys.stderr)
         sys.exit(1)
 
+
+async def run(
+    args: argparse.Namespace, client: GitHubClient, now: datetime, state_file: Path
+) -> None:
+    def log(msg: str) -> None:
+        if not args.quiet:
+            print(msg, file=sys.stderr)
+
+    start = window_start(args.since, read_marker(state_file), now)
+    lookback = lookback_start(start, now, args.costar_days)
+
+    logins = await client.following()
+    log(
+        f"Fetching stars and new repos from {len(logins)} people since {start.astimezone():%Y-%m-%d %H:%M}..."
+    )
+    starred, made = await asyncio.gather(
+        asyncio.gather(*(client.starred_since(u, lookback) for u in logins)),
+        asyncio.gather(*(client.created_since(u, start) for u in logins)),
+    )
+    entries = build_entries([s for r in starred for s in r], start)
+    created = [c for r in made for c in r]
+    if not entries and not created:
+        log(f"No new stars or repos since {start.astimezone():%Y-%m-%d %H:%M}.")
+        return
+
+    digest = None
+    if entries:
+        digest = await summarize(args, client, entries, start, now, log)
+        if digest is None:
+            return
+    elif args.print_prompt:
+        log("No new stars, so there's no prompt to send.")
+        return
+
+    date = now.astimezone().strftime("%Y-%m-%d")
     title = f"GitHub Digest — {date}"
-    parts = [header(start, now, entries), digest.strip()]
-    rest = also_starred(unmentioned(digest, entries))
-    if rest:
-        parts.append(rest)
-    parts.append(f"---\n*Generated by `{args.model}`*")
+    parts = [header(start, now, entries, created)]
+    if digest is not None:
+        parts.append(digest.strip())
+        rest = also_starred(unmentioned(digest, entries))
+        if rest:
+            parts.append(rest)
+    section = new_repos(created)
+    if section:
+        parts.append(section)
+    # Only when there's model output to credit
+    if digest is not None:
+        parts.append(f"---\n*Generated by `{args.model}`*")
     md_text = "\n\n".join(parts) + "\n"
 
     ext = "html" if args.html else "md"
@@ -358,7 +422,7 @@ async def run(
 
     # Only now: a failed run must not make the next one skip these stars
     if args.since is None:
-        write_marker(state_file, newest_star(entries))
+        write_marker(state_file, newest_seen(entries, created))
 
 
 def main_sync() -> None:

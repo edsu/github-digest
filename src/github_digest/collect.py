@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 
-from github_digest.github import Repo, Star
+from github_digest.github import NewRepo, Repo, Star
 
 # Characters of README text across all repos, roughly 100k tokens. A big window
 # (a month is ~500 repos) would otherwise overflow most context windows.
@@ -66,8 +66,13 @@ def star_counts(entries: list[RepoEntry]) -> Counter[str]:
     return Counter(s.login for e in entries for s in e.in_window)
 
 
-def newest_star(entries: list[RepoEntry]) -> datetime:
-    return max(e.newest for e in entries)
+def newest_seen(entries: list[RepoEntry], created: list[NewRepo]) -> datetime:
+    """The latest star or new repo, which the marker records.
+
+    Recording only stars would let a repo created after the newest star appear
+    in the next digest too.
+    """
+    return max([e.newest for e in entries] + [c.created_at for c in created])
 
 
 def clean_readme(text: str) -> str:

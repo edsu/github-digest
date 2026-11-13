@@ -255,3 +255,82 @@ async def test_bare_429_backs_off_then_gives_up():
     with pytest.raises(RateLimitError):
         await client.viewer()
     assert slept == [60.0]
+
+
+def repo_item(full_name: str, created_at: str, **fields) -> dict:
+    return (
+        star_item(full_name, created_at)["repo"]
+        | {
+            "created_at": created_at,
+            "fork": False,
+        }
+        | fields
+    )
+
+
+async def test_created_since_stops_at_cutoff():
+    def route(req):
+        if req.url.params.get("page") == "2":
+            raise AssertionError("page 2 should not be requested")
+        nxt = "https://api.github.com/users/alice/repos?page=2"
+        return httpx.Response(
+            200,
+            json=[
+                repo_item("alice/new", "2026-11-10T00:00:00Z"),
+                repo_item("alice/old", "2026-11-01T00:00:00Z"),
+            ],
+            headers={"link": f'<{nxt}>; rel="next"'},
+        )
+
+    client, rec = make_client(route)
+    created = await client.created_since("alice", datetime(2026, 11, 5, tzinfo=UTC))
+    assert [c.repo.full_name for c in created] == ["alice/new"]
+    assert created[0].created_at == datetime(2026, 11, 10, tzinfo=UTC)
+    assert created[0].parent is None
+    req = rec.requests[0]
+    assert req.url.path == "/users/alice/repos"
+    assert req.url.params["sort"] == "created"
+    assert req.url.params["direction"] == "desc"
+
+
+async def test_created_since_finds_fork_parent():
+    def route(req):
+        if req.url.path == "/users/alice/repos":
+            return httpx.Response(
+                200, json=[repo_item("alice/pandoc", "2026-11-10T00:00:00Z", fork=True)]
+            )
+        if req.url.path == "/repos/alice/pandoc":
+            return httpx.Response(
+                200,
+                json=repo_item("alice/pandoc", "2026-11-10T00:00:00Z", fork=True)
+                | {"parent": repo_item("jgm/pandoc", "2006-01-01T00:00:00Z")},
+            )
+        return httpx.Response(404, json={})
+
+    client, _ = make_client(route)
+    [c] = await client.created_since("alice", datetime(2026, 11, 5, tzinfo=UTC))
+    assert c.parent is not None
+    assert c.parent.full_name == "jgm/pandoc"
+    assert c.parent.url == "https://github.com/jgm/pandoc"
+
+
+async def test_created_since_fork_parent_failure_degrades():
+    async def fake_sleep(s):
+        pass
+
+    def route(req):
+        if req.url.path == "/users/alice/repos":
+            return httpx.Response(
+                200, json=[repo_item("alice/pandoc", "2026-11-10T00:00:00Z", fork=True)]
+            )
+        return httpx.Response(500)
+
+    client, _ = make_client(route, sleep=fake_sleep)
+    [c] = await client.created_since("alice", datetime(2026, 11, 5, tzinfo=UTC))
+    assert c.fork
+    assert c.parent is None
+
+
+async def test_created_since_404_returns_empty():
+    client, _ = make_client(lambda req: httpx.Response(404, json={}))
+    assert await client.created_since("gone", datetime(2026, 11, 5, tzinfo=UTC)) == []
