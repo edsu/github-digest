@@ -7,6 +7,34 @@ which ones several people found at once.
 
 A sibling of [rss-digest](https://github.com/edsu/rss-digest).
 
+## Example
+
+An excerpt from a real daily digest:
+
+> *Dec 20 → Dec 21 · 17 stars · 16 repos · 9 people · 6 new repos*
+>
+> ### Reproducible work with receipts
+>
+> Three tools that make a working artifact verifiable after the fact.
+> [marimo-team/marimo](https://github.com/marimo-team/marimo) is a reactive
+> Python notebook stored as pure Python, with SQL, deterministic execution,
+> script and app deployment and AI pairing (davidmcclure).
+> [claudioc/clipotle](https://github.com/claudioc/clipotle) turns directories of
+> photos and short clips into reproducible MP4 montages from a versionable YAML
+> manifest and FFmpeg (co-starred by filippog and atomotic).
+> [writerslogic/c2pa-warc](https://github.com/writerslogic/c2pa-warc) is a
+> zero-dependency Rust crate, also built for wasm and Python, that stores C2PA
+> manifest stores as a dedicated final record in WARC 1.1 web archives
+> (atomotic).
+>
+> ### New repos
+>
+> - [csev/ihts-media](https://github.com/csev/ihts-media) — The Media Files for IHTS
+> - [EdwardBetts/exif-parser](https://github.com/EdwardBetts/exif-parser) (fork of
+>   [bwindels/exif-parser](https://github.com/bwindels/exif-parser)) — A
+>   javascript library to extract EXIF metadata from JPEG images, in node and in
+>   the browser.
+
 ## What you need
 
 - A GitHub login: either `gh auth login` or a `GITHUB_TOKEN` in the environment
