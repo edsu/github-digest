@@ -5,3 +5,4 @@ __pycache__/
 dist/
 github-digest-*.md
 github-digest-*.html
+docs/
