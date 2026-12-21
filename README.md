@@ -34,6 +34,24 @@ is never overwritten). Pass `--html` for HTML.
 Secrets can also go in a `.env` file in the directory you run it from.
 Variables already set in the environment take precedence.
 
+## Other providers
+
+`--model` takes a [LiteLLM model string](https://docs.litellm.ai/docs/providers),
+and its prefix decides which API key is read: `anthropic/...` reads
+`ANTHROPIC_API_KEY`, `gemini/...` reads `GEMINI_API_KEY`, and so on.
+
+For any OpenAI-compatible endpoint (a hosted gateway, vLLM, LM Studio and the
+like), use the `openai/` prefix and point `--model-url` at the endpoint. The key
+goes in `OPENAI_API_KEY` even though it isn't an OpenAI key:
+
+```bash
+export OPENAI_API_KEY=your-gateway-key
+github-digest --model openai/some-model --model-url https://gateway.example.com/v1
+```
+
+LiteLLM removes the `openai/` prefix before sending the request, so the endpoint
+receives `some-model` as the model name.
+
 ## How the time window works
 
 By default each run covers every star and new repo since the newest one the
